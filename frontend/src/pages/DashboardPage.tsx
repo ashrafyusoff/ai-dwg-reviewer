@@ -25,6 +25,7 @@ import {
 } from 'recharts'
 import { toast } from 'sonner'
 import { StatusBadge } from '@/components/StatusBadge'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -40,14 +41,17 @@ const STATUS_BAR_COLORS: Record<string, string> = {
 
 export function DashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null)
+  const [quota, setQuota] = useState<{ used: number; limit: number; full: boolean } | null>(null)
   const [loading, setLoading] = useState(true)
   const [installingSample, setInstallingSample] = useState(false)
 
   const load = () => {
     setLoading(true)
-    api
-      .dashboard()
-      .then(setData)
+    Promise.all([api.dashboard(), api.reviewQuota()])
+      .then(([d, q]) => {
+        setData(d)
+        setQuota(q)
+      })
       .catch((e) => toast.error(e.message))
       .finally(() => setLoading(false))
   }
@@ -93,6 +97,13 @@ export function DashboardPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {quota && (
+            <Link to="/history">
+              <Badge variant={quota.full ? 'destructive' : 'secondary'} className="text-xs px-2.5 py-1">
+                Containers: {quota.used} / {quota.limit}
+              </Badge>
+            </Link>
+          )}
           {lib.standards === 0 && (
             <Button variant="outline" size="sm" onClick={installSample} disabled={installingSample}>
               <Sparkles className="h-4 w-4 mr-1.5" />

@@ -237,8 +237,42 @@ export interface FindingItem {
   updated_at: string | null
 }
 
+export interface ReviewRevisionItem {
+  id: number
+  review_id: number
+  revision_seq: number
+  drawing_revision: string
+  drawing_id: number | null
+  file_name: string
+  review_date: string
+  provider: string
+  model: string
+  ai_mode: string
+  status: string
+  counts: FindingCounts
+  reviewer_comments: string
+  final_assessment: string
+  final_decision: string
+  has_report: boolean
+  created_at: string | null
+}
+
+export interface ReviewQuotaInfo {
+  owner_id: string
+  used: number
+  limit: number
+  remaining: number
+  full: boolean
+  oldest_review_id: number | null
+  reviews: ReviewSummary[]
+}
+
 export interface ReviewSummary {
   id: number
+  owner_id?: string
+  revision_seq?: number
+  revision_count?: number
+  unverified_count?: number
   drawing_id: number | null
   file_name: string
   page_count: number
@@ -322,6 +356,7 @@ export interface ReviewDetail extends ReviewSummary {
   reviewer_comments: string
   final_assessment: string
   findings: FindingItem[]
+  revisions?: ReviewRevisionItem[]
   benchmark?: {
     has_benchmark: boolean
     total_expected: number
@@ -347,6 +382,7 @@ export interface AppSettingsResponse {
       theme: 'light' | 'dark'
       company_name: string
       default_reviewer: string
+      max_reviews_per_user: number
     }
     pdf: {
       viewer_dpi: number

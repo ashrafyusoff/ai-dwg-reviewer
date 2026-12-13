@@ -153,3 +153,20 @@ cd backend
 cd frontend
 npm run build
 ```
+
+---
+
+## Single-User Review Container Lifecycle & Visual Reports
+
+- **5-Review Container Limit:** Each single user maintains up to **5 active review containers** (configurable via `Max Review Containers / User` in Application Settings). When 5/5 slots are used, creating a 6th prompts the user to export a PDF report and permanently delete an older container, or link the drawing as a revision inside an existing container.
+- **Linked Revisions:** Revised supplier PDFs (Rev B, Rev C, etc.) can be uploaded directly into an existing review container via **Upload New Revision** without consuming another slot. Previous revisions and their PDF reports remain archived in the container's **Revisions** tab.
+- **Visual PDF Reports:** Every generated PDF report embeds **annotated drawing page snapshots** (highlighted bounding boxes with finding numbers) alongside the 7 structured engineering sections so exported reports remain self-contained permanent records even after deleting old review containers.
+
+---
+
+## Deployment Stages & Scalability
+
+See [docs/DEPLOYMENT_STAGES.md](docs/DEPLOYMENT_STAGES.md) and the container definitions in `deploy/` (`Dockerfile.backend`, `Dockerfile.frontend`, `docker-compose.yml`, `nginx.conf`) for moving from:
+- **Stage 1:** Local single-user Windows workstation (SQLite + local `application_data/`)
+- **Stage 2:** Department server (PostgreSQL + Alembic migrations + shared NAS/Blob storage + corporate SSO)
+- **Stage 3:** Company-wide deployment (Redis worker queue + `pgvector` RAG + multi-node scaling)

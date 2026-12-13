@@ -10,10 +10,12 @@ import {
   FileCheck2,
   FileDown,
   FlaskConical,
+  GitBranch,
   Loader2,
   Plus,
   RefreshCw,
   ShieldAlert,
+  Upload,
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -23,7 +25,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
@@ -67,6 +69,12 @@ export function ReviewWorkspacePage() {
   const [rerunOpen, setRerunOpen] = useState(false)
   const [rerunProvider, setRerunProvider] = useState('gemini')
   const [rerunMode, setRerunMode] = useState<'ai' | 'rules_only' | 'test_mode'>('ai')
+
+  // Upload New Revision dialog (linked to same review container)
+  const [revOpen, setRevOpen] = useState(false)
+  const [revFile, setRevFile] = useState<File | null>(null)
+  const [revLabel, setRevLabel] = useState('')
+  const [revUploading, setRevUploading] = useState(false)
 
   // Add manual finding dialog
   const [addOpen, setAddOpen] = useState(false)
@@ -219,6 +227,33 @@ export function ReviewWorkspacePage() {
     }
   }
 
+  const handleUploadRevision = async () => {
+    if (!revFile) {
+      toast.error('Select the revised supplier PDF file.')
+      return
+    }
+    setRevUploading(true)
+    try {
+      const uploaded = await api.uploadDrawing(revFile)
+      const updated = await api.uploadRevision(reviewId, {
+        drawing_id: uploaded.id,
+        drawing_revision: revLabel.trim(),
+        provider: rerunProvider,
+        ai_mode: rerunMode,
+        auto_start: true,
+      })
+      setReview(updated)
+      setRevOpen(false)
+      setRevFile(null)
+      setRevLabel('')
+      toast.success('New drawing revision linked to this container; previous revision archived.')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to upload revision')
+    } finally {
+      setRevUploading(false)
+    }
+  }
+
   const handleAddManualFinding = async () => {
     if (!newFinding.inspection_item.trim()) {
       toast.error('Inspection item title is required.')
@@ -276,6 +311,10 @@ export function ReviewWorkspacePage() {
                 {review.drawing_number || review.file_name || `Review #${review.id}`}
                 {review.drawing_revision ? ` — Rev ${review.drawing_revision}` : ''}
               </h1>
+              <Badge variant="secondary" className="text-[11px]">
+                <GitBranch className="h-3 w-3 mr-1" />
+                Container Rev #{review.revision_seq ?? 1}
+              </Badge>
               <Badge variant="outline" className="text-[11px] capitalize">
                 {review.provider || '—'} / {review.model || '—'}
               </Badge>
@@ -316,6 +355,75 @@ export function ReviewWorkspacePage() {
               {review.counts.not_checked} NOT CHECKED
             </span>
           </div>
+
+          <Dialog open={revOpen} onOpenChange={setRevOpen}>
+            <DialogTrigger asChild>
+              <Button variant="outline" size="sm" disabled={review.status === 'processing'}>
+                <Upload className="h-3.5 w-3.5 mr-1.5" />
+                Upload New Revision
+              </Button>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Upload Linked Drawing Revision</DialogTitle>
+                <DialogDescription className="text-xs">
+                  Links the revised PDF directly into this same review container (does not consume an extra review slot).
+                  The current revision and its PDF report are archived in the Revisions tab.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-3 py-2 text-xs">
+                <div className="space-y-1">
+                  <Label className="text-xs">Revised Drawing PDF</Label>
+                  <Input
+                    type="file"
+                    accept=".pdf,application/pdf"
+                    onChange={(e) => setRevFile(e.target.files?.[0] ?? null)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">New Drawing Revision Label</Label>
+                  <Input
+                    placeholder="e.g. C, 02, Final"
+                    value={revLabel}
+                    onChange={(e) => setRevLabel(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Analysis Mode</Label>
+                  <Select value={rerunMode} onValueChange={(v) => setRerunMode(v as 'ai' | 'rules_only' | 'test_mode')}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="ai">Cloud AI + Deterministic Rules</SelectItem>
+                      <SelectItem value="rules_only">Offline Deterministic Rules Only</SelectItem>
+                      <SelectItem value="test_mode">Local Test Mode (No API Key)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                {rerunMode === 'ai' && (
+                  <div className="space-y-1">
+                    <Label className="text-xs">AI Agent</Label>
+                    <Select value={rerunProvider} onValueChange={setRerunProvider}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {agents.map((a) => (
+                          <SelectItem key={a.provider} value={a.provider}>
+                            {a.display_name} ({a.model || 'unconfigured'})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+              </div>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setRevOpen(false)}>Cancel</Button>
+                <Button onClick={handleUploadRevision} disabled={revUploading}>
+                  {revUploading ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Upload className="h-3.5 w-3.5 mr-1.5" />}
+                  Archive Current & Analyze Revision
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
 
           <Dialog open={rerunOpen} onOpenChange={setRerunOpen}>
             <DialogTrigger asChild>
@@ -444,6 +552,9 @@ export function ReviewWorkspacePage() {
                 </TabsTrigger>
                 <TabsTrigger value="extraction" className="text-xs">
                   Extraction
+                </TabsTrigger>
+                <TabsTrigger value="revisions" className="text-xs">
+                  Revisions ({(review.revisions?.length ?? 0) + 1})
                 </TabsTrigger>
                 <TabsTrigger value="decision" className="text-xs">
                   Decision & Report
@@ -779,14 +890,102 @@ export function ReviewWorkspacePage() {
               </Card>
             </TabsContent>
 
-            {/* TAB 4: DECISION & REPORT */}
+            {/* TAB 4: REVISIONS */}
+            <TabsContent value="revisions" className="flex-1 overflow-y-auto p-3 space-y-3 m-0 text-xs">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold">Linked Revision History</h3>
+                  <p className="text-xs text-muted-foreground">
+                    Latest and previous revisions linked inside this single review container.
+                  </p>
+                </div>
+                <Button size="sm" variant="outline" onClick={() => setRevOpen(true)} disabled={review.status === 'processing'}>
+                  <Upload className="h-3.5 w-3.5 mr-1.5" />
+                  Upload New Revision
+                </Button>
+              </div>
+
+              {/* Current active revision */}
+              <Card className="border-primary/50">
+                <CardHeader className="py-2.5 px-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <CardTitle className="text-xs flex items-center gap-1.5">
+                      <Badge className="text-[10px]">Current</Badge>
+                      Container Rev #{review.revision_seq ?? 1}
+                      {review.drawing_revision ? ` • Drawing Rev ${review.drawing_revision}` : ''}
+                    </CardTitle>
+                    {review.status === 'completed' && (
+                      <a href={api.reportDownloadUrl(review.id)} target="_blank" rel="noreferrer">
+                        <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]">
+                          <Download className="h-3 w-3 mr-1" />
+                          PDF
+                        </Button>
+                      </a>
+                    )}
+                  </div>
+                  <CardDescription className="text-[11px]">
+                    {review.drawing?.file_name || review.file_name} • {review.review_date} • {review.final_decision || 'Pending decision'}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="px-3 pb-2.5 flex gap-2 tabular-nums">
+                  <span className="text-emerald-700 font-medium">{review.counts.pass} PASS</span>
+                  <span className="text-red-700 font-medium">{review.counts.fail} FAIL</span>
+                  <span className="text-amber-700 font-medium">{review.counts.double_check} DOUBLE-CHECK</span>
+                </CardContent>
+              </Card>
+
+              {/* Archived previous revisions */}
+              {(review.revisions ?? [])
+                .slice()
+                .reverse()
+                .map((rv) => (
+                  <Card key={rv.id}>
+                    <CardHeader className="py-2.5 px-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <CardTitle className="text-xs">
+                          Container Rev #{rv.revision_seq}
+                          {rv.drawing_revision ? ` • Drawing Rev ${rv.drawing_revision}` : ''}
+                        </CardTitle>
+                        {rv.has_report && (
+                          <a href={api.revisionReportUrl(review.id, rv.id)} target="_blank" rel="noreferrer">
+                            <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]">
+                              <Download className="h-3 w-3 mr-1" />
+                              Archived PDF
+                            </Button>
+                          </a>
+                        )}
+                      </div>
+                      <CardDescription className="text-[11px]">
+                        {rv.file_name} • {rv.review_date} • {rv.final_decision || 'No decision recorded'}
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent className="px-3 pb-2.5 space-y-1">
+                      <div className="flex gap-2 tabular-nums">
+                        <span className="text-emerald-700 font-medium">{rv.counts?.pass ?? 0} PASS</span>
+                        <span className="text-red-700 font-medium">{rv.counts?.fail ?? 0} FAIL</span>
+                        <span className="text-amber-700 font-medium">{rv.counts?.double_check ?? 0} DOUBLE-CHECK</span>
+                      </div>
+                      {rv.reviewer_comments && (
+                        <div className="text-[11px] text-muted-foreground">Comments: {rv.reviewer_comments}</div>
+                      )}
+                    </CardContent>
+                  </Card>
+                ))}
+            </TabsContent>
+
+            {/* TAB 5: DECISION & REPORT */}
             <TabsContent value="decision" className="flex-1 overflow-y-auto p-3 space-y-4 m-0">
-              <Alert>
+              <Alert variant={(review.unverified_count ?? 0) > 0 ? 'destructive' : 'default'}>
                 <FileCheck2 className="h-4 w-4" />
-                <AlertTitle className="text-xs font-semibold">Human Engineering Approval Authority</AlertTitle>
+                <AlertTitle className="text-xs font-semibold">
+                  {(review.unverified_count ?? 0) > 0
+                    ? `Verification Reminder: ${review.unverified_count} FAIL / DOUBLE-CHECK item(s) still pending review`
+                    : 'All FAIL / DOUBLE-CHECK findings verified — Ready for Visual PDF Export'}
+                </AlertTitle>
                 <AlertDescription className="text-xs">
-                  The AI never issues final engineering approval. Verify findings above, record your assessment, and select the
-                  final engineering decision below.
+                  Confirm, correct, or comment on any double-check / failed findings before generating the final report.
+                  The exported PDF automatically embeds <strong>annotated drawing pictures</strong> (highlighted bounding boxes)
+                  so it remains a complete visual record even if you later delete this review container.
                 </AlertDescription>
               </Alert>
 

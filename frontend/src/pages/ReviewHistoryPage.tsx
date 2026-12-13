@@ -1,18 +1,29 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Download, ExternalLink, FilePlus2, Search, Trash2 } from 'lucide-react'
+import { AlertTriangle, Download, ExternalLink, FilePlus2, GitBranch, Search, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/lib/api'
-import type { ReviewSummary } from '@/types/api'
+import type { ReviewQuotaInfo, ReviewSummary } from '@/types/api'
 
 export function ReviewHistoryPage() {
   const [reviews, setReviews] = useState<ReviewSummary[]>([])
+  const [quota, setQuota] = useState<ReviewQuotaInfo | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<ReviewSummary | null>(null)
+  const [deleting, setDeleting] = useState(false)
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('all')
   const [provider, setProvider] = useState('all')
@@ -24,9 +35,11 @@ export function ReviewHistoryPage() {
     if (q.trim()) params.q = q.trim()
     if (status !== 'all') params.status = status
     if (provider !== 'all') params.provider = provider
-    api
-      .listReviews(params)
-      .then(setReviews)
+    Promise.all([api.listReviews(params), api.reviewQuota()])
+      .then(([list, qt]) => {
+        setReviews(list)
+        setQuota(qt)
+      })
       .catch((e) => toast.error(e.message))
       .finally(() => setLoading(false))
   }
@@ -35,14 +48,18 @@ export function ReviewHistoryPage() {
     load()
   }, [status, provider])
 
-  const remove = async (id: number) => {
-    if (!window.confirm('Delete this review record?')) return
+  const confirmPermanentDelete = async () => {
+    if (!deleteTarget) return
+    setDeleting(true)
     try {
-      await api.deleteReview(id)
-      toast.success('Review deleted.')
+      await api.deleteReview(deleteTarget.id)
+      toast.success(`Review #${deleteTarget.id} and its stored files were permanently deleted.`)
+      setDeleteTarget(null)
       load()
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Delete failed')
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -52,15 +69,22 @@ export function ReviewHistoryPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Review History</h1>
           <p className="text-sm text-muted-foreground">
-            All locally stored drawing reviews, pinned rule versions, verification notes, and PDF reports.
+            Manage up to {quota?.limit ?? 5} active drawing review containers, linked revisions, and visual PDF reports.
           </p>
         </div>
-        <Link to="/reviews/new">
-          <Button size="sm">
-            <FilePlus2 className="h-4 w-4 mr-1.5" />
-            New Drawing Review
-          </Button>
-        </Link>
+        <div className="flex items-center gap-2.5">
+          {quota && (
+            <Badge variant={quota.full ? 'destructive' : 'secondary'} className="text-xs px-2.5 py-1">
+              Containers Used: {quota.used} / {quota.limit}
+            </Badge>
+          )}
+          <Link to="/reviews/new">
+            <Button size="sm">
+              <FilePlus2 className="h-4 w-4 mr-1.5" />
+              New Drawing Review
+            </Button>
+          </Link>
+        </div>
       </div>
 
       <Card>
@@ -127,10 +151,18 @@ export function ReviewHistoryPage() {
                 {reviews.map((r) => (
                   <TableRow key={r.id}>
                     <TableCell>
-                      <Link to={`/reviews/${r.id}`} className="font-medium text-primary hover:underline">
-                        #{r.id} — {r.drawing_number || r.file_name}
-                        {r.drawing_revision ? ` Rev ${r.drawing_revision}` : ''}
-                      </Link>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Link to={`/reviews/${r.id}`} className="font-medium text-primary hover:underline">
+                          #{r.id} — {r.drawing_number || r.file_name}
+                          {r.drawing_revision ? ` Rev ${r.drawing_revision}` : ''}
+                        </Link>
+                        {(r.revision_count ?? 1) > 1 && (
+                          <Badge variant="outline" className="text-[10px] py-0">
+                            <GitBranch className="h-2.5 w-2.5 mr-0.5" />
+                            {r.revision_count} revs
+                          </Badge>
+                        )}
+                      </div>
                       <div className="text-[11px] text-muted-foreground">
                         {r.review_date} • {r.reviewer || 'No reviewer'}
                       </div>
@@ -182,8 +214,8 @@ export function ReviewHistoryPage() {
                           variant="ghost"
                           size="icon"
                           className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                          onClick={() => remove(r.id)}
-                          title="Delete review"
+                          onClick={() => setDeleteTarget(r)}
+                          title="Permanently delete review container"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>
@@ -196,6 +228,47 @@ export function ReviewHistoryPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Permanent Delete + Export PDF First Modal */}
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+        <DialogContent>
+          {deleteTarget && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2 text-destructive">
+                  <AlertTriangle className="h-4 w-4" />
+                  Permanently Delete Review #{deleteTarget.id}?
+                </DialogTitle>
+                <DialogDescription className="text-xs space-y-2 pt-1">
+                  <span className="block">
+                    Deleting <strong>{deleteTarget.drawing_number || deleteTarget.file_name}</strong> permanently removes
+                    the review container, all linked revision snapshots, uploaded drawing PDF(s), and stored reports from
+                    local storage. This cannot be undone.
+                  </span>
+                  <span className="block text-foreground font-medium">
+                    Recommended: Export the visual PDF report first (includes embedded drawing pictures with highlighted
+                    findings) before deleting.
+                  </span>
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter className="flex-wrap gap-2">
+                <a href={api.reportDownloadUrl(deleteTarget.id)} target="_blank" rel="noreferrer">
+                  <Button variant="outline" size="sm" type="button">
+                    <Download className="h-3.5 w-3.5 mr-1.5" />
+                    Export Visual PDF Report First
+                  </Button>
+                </a>
+                <Button variant="outline" size="sm" onClick={() => setDeleteTarget(null)}>
+                  Cancel
+                </Button>
+                <Button variant="destructive" size="sm" onClick={confirmPermanentDelete} disabled={deleting}>
+                  {deleting ? 'Deleting...' : 'Permanently Delete'}
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

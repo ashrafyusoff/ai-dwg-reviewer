@@ -6,18 +6,22 @@ report output directory).
 """
 from __future__ import annotations
 
+import io
 import re
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+import cv2
+import numpy as np
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import (
     HRFlowable,
+    Image as RLImage,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -27,7 +31,7 @@ from reportlab.platypus import (
 from sqlalchemy.orm import Session
 
 from .. import config, models
-from . import settings_service
+from . import pdf_processing, settings_service
 from .rule_engine import DOUBLE_CHECK, FAIL, NOT_CHECKED, PASS
 
 NAVY = colors.HexColor("#1E3A5F")
@@ -54,6 +58,63 @@ def _p(text: str | None, style: ParagraphStyle) -> Paragraph:
 
 def _safe_filename(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", s or "drawing")[:60]
+
+
+# BGR colors for OpenCV annotation overlays on drawing snapshots
+_CV_COLORS = {
+    PASS: (52, 163, 22),          # green
+    FAIL: (38, 38, 220),          # red
+    DOUBLE_CHECK: (6, 119, 217),  # amber
+    NOT_CHECKED: (139, 116, 100), # slate
+}
+
+
+def _render_annotated_page_image(
+    drawing: models.Drawing,
+    page_no: int,
+    findings_on_page: list[models.Finding],
+    dpi: int = 160,
+) -> tuple[io.BytesIO, float, float] | None:
+    """Render a drawing page PNG and overlay numbered finding bounding boxes."""
+    path = config.from_relative(drawing.file_path)
+    if not path.exists():
+        return None
+    try:
+        png_bytes = pdf_processing.render_page_png(
+            path, page_no, dpi=dpi, cache_key=f"dwg_{drawing.id}_{(drawing.sha256 or '')[:8]}"
+        )
+    except Exception:
+        return None
+    arr = np.frombuffer(png_bytes, dtype=np.uint8)
+    img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    if img is None:
+        return None
+    h, w = img.shape[:2]
+
+    for f in findings_on_page:
+        if not f.bbox or len(f.bbox) != 4:
+            continue
+        x0, y0, x1, y1 = f.bbox
+        px0 = max(0, int(x0 * w) - 4)
+        py0 = max(0, int(y0 * h) - 4)
+        px1 = min(w - 1, int(x1 * w) + 4)
+        py1 = min(h - 1, int(y1 * h) + 4)
+        bgr = _CV_COLORS.get(f.status, _CV_COLORS[NOT_CHECKED])
+        cv2.rectangle(img, (px0, py0), (px1, py1), bgr, 3)
+
+        tag = f"#{f.seq}"
+        (tw, th), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)
+        ly0 = max(0, py0 - th - 8)
+        cv2.rectangle(img, (px0, ly0), (px0 + tw + 8, ly0 + th + 8), bgr, -1)
+        cv2.putText(img, tag, (px0 + 4, ly0 + th + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2, cv2.LINE_AA)
+
+    ok, encoded = cv2.imencode(".png", img)
+    if not ok:
+        return None
+    max_w = 178 * mm
+    max_h = 112 * mm
+    scale = min(max_w / w, max_h / h)
+    return io.BytesIO(encoded.tobytes()), w * scale, h * scale
 
 
 def generate_review_report(db: Session, review: models.Review) -> Path:
@@ -129,7 +190,7 @@ def generate_review_report(db: Session, review: models.Review) -> Path:
     story.append(Paragraph("1. Review Information", s_h2))
     info_rows = [
         [_p("Project Name", s_cell_bold), _p(review.project, s_cell), _p("Drawing Number", s_cell_bold), _p(review.drawing_number, s_cell)],
-        [_p("Product", s_cell_bold), _p(review.product, s_cell), _p("Drawing Revision", s_cell_bold), _p(review.drawing_revision, s_cell)],
+        [_p("Product", s_cell_bold), _p(review.product, s_cell), _p("Drawing Revision", s_cell_bold), _p(f"{review.drawing_revision or '—'} (Container Rev #{getattr(review, 'revision_seq', 1) or 1})", s_cell)],
         [_p("Machine Platform", s_cell_bold), _p(review.platform, s_cell), _p("Part Category", s_cell_bold), _p(review.part_category, s_cell)],
         [_p("Supplier", s_cell_bold), _p(review.supplier, s_cell), _p("Review Date", s_cell_bold), _p(review.review_date, s_cell)],
         [_p("Part Description", s_cell_bold), _p(review.part_description, s_cell), _p("Reviewer", s_cell_bold), _p(review.reviewer, s_cell)],
@@ -204,6 +265,51 @@ def generate_review_report(db: Session, review: models.Review) -> Path:
     if review.ai_summary:
         story.append(Spacer(1, 5))
         story.append(_p(f"Analysis Summary: {review.ai_summary}", s_body))
+
+    # Visual Drawing Snapshots with Highlighted Findings (embedded so PDF is self-contained)
+    if review.drawing and review.drawing.page_count > 0:
+        story.append(Paragraph("Drawing Snapshots with Highlighted Findings", s_h2))
+        story.append(
+            _p(
+                "Annotated drawing pages showing numbered finding locations (Red = FAIL, Amber = DOUBLE-CHECK, Green = PASS).",
+                s_small,
+            )
+        )
+        story.append(Spacer(1, 4))
+        by_page: dict[int, list[models.Finding]] = {}
+        for f in findings:
+            if f.page and f.bbox and len(f.bbox) == 4:
+                by_page.setdefault(f.page, []).append(f)
+        pages_to_render = sorted(
+            range(1, review.drawing.page_count + 1),
+            key=lambda p: (0 if p in by_page else 1, p),
+        )[:4]
+        for pno in sorted(pages_to_render):
+            rendered = _render_annotated_page_image(review.drawing, pno, by_page.get(pno, []))
+            if not rendered:
+                continue
+            img_stream, draw_w, draw_h = rendered
+            page_findings = by_page.get(pno, [])
+            caption = (
+                f"Page {pno} — {len(page_findings)} highlighted finding(s): "
+                + ", ".join(f"#{f.seq} ({STATUS_LABELS.get(f.status, f.status)})" for f in page_findings[:12])
+                if page_findings
+                else f"Page {pno} — Drawing overview"
+            )
+            story.append(_p(caption, s_cell_bold))
+            story.append(Spacer(1, 2))
+            img_table = Table([[RLImage(img_stream, width=draw_w, height=draw_h)]], colWidths=[180 * mm])
+            img_table.setStyle(
+                TableStyle(
+                    [
+                        ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
+                        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                        ("PADDING", (0, 0), (-1, -1), 3),
+                    ]
+                )
+            )
+            story.append(img_table)
+            story.append(Spacer(1, 5))
 
     # SECTION 3: Detailed Engineering Review
     story.append(Paragraph("3. Detailed Engineering Review", s_h2))

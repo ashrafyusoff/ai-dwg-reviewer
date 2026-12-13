@@ -13,6 +13,7 @@ DEFAULT_SETTINGS: dict = {
         "theme": "light",
         "company_name": "",
         "default_reviewer": "",
+        "max_reviews_per_user": 5,
     },
     "pdf": {
         "viewer_dpi": 150,

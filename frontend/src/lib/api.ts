@@ -9,6 +9,7 @@ import type {
   LessonItem,
   LibraryDocument,
   ReviewDetail,
+  ReviewQuotaInfo,
   ReviewSummary,
 } from '@/types/api'
 
@@ -120,6 +121,7 @@ export const api = {
   listAgentModels: (provider: string) => request<{ models: string[] }>(`/api/agents/${provider}/models`),
 
   // Reviews
+  reviewQuota: () => request<ReviewQuotaInfo>('/api/reviews/quota'),
   listReviews: (params?: Record<string, string>) => {
     const qs = params ? '?' + new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString() : ''
     return request<ReviewSummary[]>(`/api/reviews${qs}`)
@@ -141,6 +143,11 @@ export const api = {
       { method: 'POST' },
     ),
   reportDownloadUrl: (reviewId: number) => `/api/reviews/${reviewId}/report`,
+  uploadRevision: (
+    reviewId: number,
+    data: { drawing_id: number; drawing_revision?: string; provider?: string; ai_mode?: string; auto_start?: boolean },
+  ) => request<ReviewDetail>(`/api/reviews/${reviewId}/revisions`, jsonInit('POST', data)),
+  revisionReportUrl: (reviewId: number, revId: number) => `/api/reviews/${reviewId}/revisions/${revId}/report`,
 
   // Metadata Options & Settings
   metadataOptions: () => request<Record<string, string[]>>('/api/metadata/options'),

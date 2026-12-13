@@ -193,6 +193,8 @@ class Drawing(Base):
 class Review(Base):
     __tablename__ = "reviews"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(100), default="local-user", index=True)
+    revision_seq: Mapped[int] = mapped_column(Integer, default=1)
     drawing_id: Mapped[int | None] = mapped_column(ForeignKey("drawings.id", ondelete="SET NULL"), nullable=True)
     # drawing information
     product: Mapped[str] = mapped_column(String(200), default="")
@@ -242,6 +244,35 @@ class Review(Base):
     findings: Mapped[list[Finding]] = relationship(
         back_populates="review", cascade="all, delete-orphan", order_by="Finding.seq"
     )
+    revisions: Mapped[list[ReviewRevision]] = relationship(
+        back_populates="review", cascade="all, delete-orphan", order_by="ReviewRevision.revision_seq"
+    )
+
+
+class ReviewRevision(Base):
+    """Archived revision snapshot inside a Review container (linked revisions)."""
+
+    __tablename__ = "review_revisions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    review_id: Mapped[int] = mapped_column(ForeignKey("reviews.id", ondelete="CASCADE"), index=True)
+    revision_seq: Mapped[int] = mapped_column(Integer)
+    drawing_revision: Mapped[str] = mapped_column(String(50), default="")
+    drawing_id: Mapped[int | None] = mapped_column(ForeignKey("drawings.id", ondelete="SET NULL"), nullable=True)
+    file_name: Mapped[str] = mapped_column(String(300), default="")
+    review_date: Mapped[str] = mapped_column(String(30), default="")
+    provider: Mapped[str] = mapped_column(String(30), default="")
+    model: Mapped[str] = mapped_column(String(200), default="")
+    ai_mode: Mapped[str] = mapped_column(String(30), default="ai")
+    status: Mapped[str] = mapped_column(String(30), default="completed")
+    counts: Mapped[dict] = mapped_column(JSON, default=dict)
+    findings_snapshot: Mapped[list] = mapped_column(JSON, default=list)
+    reviewer_comments: Mapped[str] = mapped_column(Text, default="")
+    final_assessment: Mapped[str] = mapped_column(Text, default="")
+    final_decision: Mapped[str] = mapped_column(String(50), default="")
+    report_path: Mapped[str] = mapped_column(String(600), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    review: Mapped[Review] = relationship(back_populates="revisions")
 
 
 class Finding(Base):

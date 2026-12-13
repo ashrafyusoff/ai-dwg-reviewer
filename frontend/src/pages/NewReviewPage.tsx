@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   AlertCircle,
+  AlertTriangle,
   Bot,
   CheckCircle2,
   CloudUpload,
+  Download,
+  ExternalLink,
   FileText,
   FlaskConical,
   Loader2,
@@ -20,13 +23,14 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
 import { Textarea } from '@/components/ui/textarea'
 import { api, formatBytes } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import type { AgentInfo, ChecklistItem, DrawingInfo, LibraryDocument, ReviewDetail } from '@/types/api'
+import type { AgentInfo, ChecklistItem, DrawingInfo, LibraryDocument, ReviewDetail, ReviewQuotaInfo } from '@/types/api'
 
 export function NewReviewPage() {
   const navigate = useNavigate()
@@ -66,9 +70,15 @@ export function NewReviewPage() {
   const [provider, setProvider] = useState<'gemini' | 'deepseek' | 'azure'>('gemini')
   const [aiMode, setAiMode] = useState<'ai' | 'rules_only' | 'test_mode'>('ai')
 
-  // Step 5: Execution Progress
+  // Step 5: Execution Progress & 5-review quota
   const [activeReview, setActiveReview] = useState<ReviewDetail | null>(null)
   const [starting, setStarting] = useState(false)
+  const [quota, setQuota] = useState<ReviewQuotaInfo | null>(null)
+  const [limitOpen, setLimitOpen] = useState(false)
+
+  const refreshQuota = () => {
+    api.reviewQuota().then(setQuota).catch(() => {})
+  }
 
   useEffect(() => {
     Promise.all([
@@ -78,13 +88,15 @@ export function NewReviewPage() {
       api.listChecklists(),
       api.listAgents(),
       api.getSettings(),
+      api.reviewQuota(),
     ])
-      .then(([opts, stds, refs, cls, ags, cfg]) => {
+      .then(([opts, stds, refs, cls, ags, cfg, q]) => {
         setOptions(opts)
         setStandards(stds)
         setReferences(refs)
         setChecklists(cls)
         setAgents(ags)
+        setQuota(q)
         const def = ags.find((a) => a.is_default) || ags[0]
         if (def) setProvider(def.provider)
         // If no cloud agent has an API key configured yet, keep 'ai' visible but let user see clear status
@@ -153,7 +165,7 @@ export function NewReviewPage() {
 
   const selectedAgent = agents.find((a) => a.provider === provider)
 
-  const handleStartReview = async () => {
+  const handleStartReview = async (autoDeleteOldest = false) => {
     if (!drawing) {
       toast.error('Upload a PDF mechanical drawing first.')
       return
@@ -162,6 +174,10 @@ export function NewReviewPage() {
       toast.error(
         `${selectedAgent.display_name} is not enabled or has no API key configured. Configure it in AI Agent Settings, or select Offline Rules-Only / Test Mode.`,
       )
+      return
+    }
+    if (quota?.full && !autoDeleteOldest) {
+      setLimitOpen(true)
       return
     }
     setStarting(true)
@@ -176,24 +192,76 @@ export function NewReviewPage() {
         provider,
         ai_mode: aiMode,
         save_options: saveOptions,
+        auto_delete_oldest: autoDeleteOldest,
       })
+      setLimitOpen(false)
+      refreshQuota()
       const started = await api.startReview(created.id, { provider, ai_mode: aiMode })
       setActiveReview(started)
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Failed to start review')
+      const msg = e instanceof Error ? e.message : 'Failed to start review'
+      if (msg.includes('REVIEW_LIMIT_REACHED') || msg.includes('limit reached')) {
+        refreshQuota()
+        setLimitOpen(true)
+      } else {
+        toast.error(msg)
+      }
     } finally {
       setStarting(false)
     }
   }
 
+  const handleDeleteContainer = async (id: number) => {
+    try {
+      await api.deleteReview(id)
+      toast.success('Review container permanently deleted.')
+      const updated = await api.reviewQuota()
+      setQuota(updated)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to delete review')
+    }
+  }
+
   return (
     <div className="p-6 space-y-6 max-w-[1440px] w-full mx-auto">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">New Mechanical Drawing Review</h1>
-        <p className="text-sm text-muted-foreground">
-          Upload a supplier drawing PDF, specify engineering context & references, select your AI agent, and start analysis.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">New Mechanical Drawing Review</h1>
+          <p className="text-sm text-muted-foreground">
+            Upload a supplier drawing PDF, specify engineering context & references, select your AI agent, and start analysis.
+          </p>
+        </div>
+        {quota && (
+          <div className="flex items-center gap-2">
+            <Badge variant={quota.full ? 'destructive' : 'secondary'} className="text-xs px-2.5 py-1">
+              Review Containers: {quota.used} / {quota.limit} used
+            </Badge>
+            {quota.full && (
+              <Button size="sm" variant="outline" onClick={() => setLimitOpen(true)}>
+                Manage Slots
+              </Button>
+            )}
+          </div>
+        )}
       </div>
+
+      {quota?.full && (
+        <Alert variant="destructive">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertTitle className="text-xs font-semibold">
+            Review Container Limit Reached ({quota.used} / {quota.limit} Maximum)
+          </AlertTitle>
+          <AlertDescription className="text-xs flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Each user can keep up to {quota.limit} review containers. Export a PDF report (with embedded drawing pictures)
+              and permanently delete an existing review, or upload a new drawing revision directly inside an existing review container.
+            </span>
+            <Button size="sm" variant="outline" className="bg-background" onClick={() => setLimitOpen(true)}>
+              Export / Free a Slot
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
 
       {/* Processing / Error Banner */}
       {activeReview && (
@@ -648,7 +716,7 @@ export function NewReviewPage() {
         <Button
           size="lg"
           disabled={!drawing || starting || activeReview?.status === 'processing'}
-          onClick={handleStartReview}
+          onClick={() => handleStartReview(false)}
         >
           {starting || activeReview?.status === 'processing' ? (
             <Loader2 className="h-4 w-4 mr-2 animate-spin" />
@@ -658,6 +726,70 @@ export function NewReviewPage() {
           Start AI Review
         </Button>
       </div>
+
+      {/* 5-Review Container Limit Dialog */}
+      <Dialog open={limitOpen} onOpenChange={setLimitOpen}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Review Container Limit Reached ({quota?.used ?? 5} / {quota?.limit ?? 5})</DialogTitle>
+            <DialogDescription className="text-xs">
+              To keep local storage tidy, you can maintain up to {quota?.limit ?? 5} review containers at a time.
+              Before permanently deleting an older review, export its visual PDF report (which embeds annotated drawing images).
+              If you are reviewing an updated revision of an existing drawing, open that review and click <strong>Upload New Revision</strong> instead.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2 text-xs">
+            {(quota?.reviews ?? []).map((r) => (
+              <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 border rounded-md p-2.5">
+                <div className="min-w-0">
+                  <div className="font-semibold truncate">
+                    #{r.id} — {r.drawing_number || r.file_name}
+                    {r.drawing_revision ? ` Rev ${r.drawing_revision}` : ''}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {r.review_date} • {r.supplier || '—'} • {r.final_decision || 'Pending decision'}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Link to={`/reviews/${r.id}`} onClick={() => setLimitOpen(false)}>
+                    <Button variant="outline" size="sm" className="h-7 px-2 text-xs">
+                      <ExternalLink className="h-3 w-3 mr-1" />
+                      Open / Link Rev
+                    </Button>
+                  </Link>
+                  <a href={api.reportDownloadUrl(r.id)} target="_blank" rel="noreferrer">
+                    <Button variant="outline" size="sm" className="h-7 px-2 text-xs">
+                      <Download className="h-3 w-3 mr-1" />
+                      Export PDF
+                    </Button>
+                  </a>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    onClick={() => handleDeleteContainer(r.id)}
+                  >
+                    <Trash2 className="h-3 w-3 mr-1" />
+                    Delete
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+          <DialogFooter className="flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setLimitOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={starting}
+              onClick={() => handleStartReview(true)}
+            >
+              Permanently Delete Oldest (#{quota?.oldest_review_id}) & Start Review
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

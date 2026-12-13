@@ -17,7 +17,13 @@ export function SettingsPage() {
   const [saving, setSaving] = useState(false)
   const [installingSample, setInstallingSample] = useState(false)
 
-  const [general, setGeneral] = useState({ default_provider: 'gemini', theme: 'light', company_name: '', default_reviewer: '' })
+  const [general, setGeneral] = useState({
+    default_provider: 'gemini',
+    theme: 'light',
+    company_name: '',
+    default_reviewer: '',
+    max_reviews_per_user: 5,
+  })
   const [pdf, setPdf] = useState({ viewer_dpi: 150, viewer_hires_dpi: 300, ocr_mode: 'auto', ocr_dpi: 300 })
   const [aiProc, setAiProc] = useState({
     render_dpi: 200,
@@ -145,6 +151,16 @@ export function SettingsPage() {
                 placeholder="Pre-filled in new reviews"
                 value={general.default_reviewer}
                 onChange={(e) => setGeneral({ ...general, default_reviewer: e.target.value })}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Max Review Containers / User</Label>
+              <Input
+                type="number"
+                min={1}
+                max={50}
+                value={general.max_reviews_per_user}
+                onChange={(e) => setGeneral({ ...general, max_reviews_per_user: Math.max(1, Number(e.target.value) || 5) })}
               />
             </div>
           </div>

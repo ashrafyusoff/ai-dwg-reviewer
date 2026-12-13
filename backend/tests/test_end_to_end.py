@@ -22,10 +22,7 @@ def client(tmp_path: Path, monkeypatch):
     config.DATA_DIR = (tmp_path / "app_data").resolve()
     config.ensure_dirs()
     database.engine.dispose()
-    database.engine = database.create_engine(
-        config.database_url(),
-        connect_args={"check_same_thread": False, "timeout": 30},
-    )
+    database.engine = database.build_engine(config.database_url())
     database.SessionLocal.configure(bind=database.engine)
     registry.TEST_TRANSPORT = None
 
@@ -235,7 +232,10 @@ def test_full_end_to_end_review_rag_verification_and_report(client: TestClient):
     # Inspect generated PDF text to verify sections & content
     pdf_doc = fitz.open(stream=dl.content, filetype="pdf")
     full_text = "\n".join(p.get_text() for p in pdf_doc)
+    embedded_images = sum(len(p.get_images()) for p in pdf_doc)
     pdf_doc.close()
+    assert embedded_images > 0  # annotated drawing snapshots embedded
+    assert "Drawing Snapshots with Highlighted Findings" in full_text
     assert "1. Review Information" in full_text
     assert "2. Executive Summary" in full_text
     assert "3. Detailed Engineering Review" in full_text
@@ -276,3 +276,103 @@ def test_offline_rules_only_and_test_mode_clearly_labelled(client: TestClient):
     assert res["status"] == "completed"
     assert "TEST MODE" in res["ai_summary"]
     assert res["model"] == "LOCAL-TEST-MODE (No API)"
+
+
+def test_five_review_limit_linked_revisions_and_permanent_delete(client: TestClient):
+    from app import config
+    from app.services import seed
+
+    pdf_a = seed.build_fictional_drawing_pdf(drawing_number="FICT-LIM-1", revision="A", hole_dia="4x Ø6.2 ±0.1 THRU")
+    pdf_b = seed.build_fictional_drawing_pdf(drawing_number="FICT-LIM-1", revision="B", hole_dia="4x Ø6.0 ±0.1 THRU")
+
+    # Create 5 review containers (max_reviews_per_user default = 5)
+    review_ids = []
+    for i in range(5):
+        up = client.post("/api/drawings/upload", files={"file": (f"dwg_{i}.pdf", pdf_a, "application/pdf")})
+        assert up.status_code == 200
+        rv = client.post(
+            "/api/reviews",
+            json={
+                "drawing_id": up.json()["id"],
+                "part_category": "Mounting Plate",
+                "drawing_number": f"FICT-LIM-{i + 1}",
+                "drawing_revision": "A",
+                "ai_mode": "rules_only",
+            },
+        )
+        assert rv.status_code == 200
+        review_ids.append(rv.json()["id"])
+
+    quota = client.get("/api/reviews/quota").json()
+    assert quota["used"] == 5 and quota["limit"] == 5 and quota["full"] is True
+
+    # 6th container must be blocked with 409 REVIEW_LIMIT_REACHED
+    up6 = client.post("/api/drawings/upload", files={"file": ("dwg_6.pdf", pdf_a, "application/pdf")})
+    blocked = client.post(
+        "/api/reviews",
+        json={"drawing_id": up6.json()["id"], "part_category": "Mounting Plate", "ai_mode": "rules_only"},
+    )
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"]["code"] == "REVIEW_LIMIT_REACHED"
+
+    # Run Rev A on container #1, then upload linked Rev B into the SAME container (must NOT consume a 6th slot)
+    target_id = review_ids[0]
+    s1 = client.post(f"/api/reviews/{target_id}/start?sync=true", json={"ai_mode": "rules_only"})
+    assert s1.status_code == 200
+    assert next(f for f in s1.json()["findings"] if f["rule_code"] == "DIM-001")["status"] == "FAIL"
+
+    up_rev_b = client.post("/api/drawings/upload", files={"file": ("dwg_revB.pdf", pdf_b, "application/pdf")})
+    linked = client.post(
+        f"/api/reviews/{target_id}/revisions?sync=true",
+        json={"drawing_id": up_rev_b.json()["id"], "drawing_revision": "B", "ai_mode": "rules_only"},
+    )
+    assert linked.status_code == 200
+    ldata = linked.json()
+    assert ldata["revision_seq"] == 2
+    assert ldata["drawing_revision"] == "B"
+    assert len(ldata["revisions"]) == 1
+    assert ldata["revisions"][0]["has_report"] is True
+    # Corrected Ø6.0 hole now PASSes DIM-001!
+    assert next(f for f in ldata["findings"] if f["rule_code"] == "DIM-001")["status"] == "PASS"
+
+    # Archived Rev A PDF report is downloadable
+    arch_id = ldata["revisions"][0]["id"]
+    arch_pdf = client.get(f"/api/reviews/{target_id}/revisions/{arch_id}/report")
+    assert arch_pdf.status_code == 200 and arch_pdf.content.startswith(b"%PDF")
+
+    # Quota is still 5 / 5
+    assert client.get("/api/reviews/quota").json()["used"] == 5
+
+    # Generate final report for container #1, then permanently delete it -> files removed & slot freed
+    rep = client.post(f"/api/reviews/{target_id}/report").json()
+    rep_file = Path(rep["report_path"])
+    assert rep_file.exists()
+    dwg_files_before = list(config.data_path("drawings").glob("*.pdf"))
+
+    deleted = client.delete(f"/api/reviews/{target_id}")
+    assert deleted.status_code == 200 and deleted.json()["permanent"] is True
+    assert not rep_file.exists()
+    dwg_files_after = list(config.data_path("drawings").glob("*.pdf"))
+    assert len(dwg_files_after) < len(dwg_files_before)
+    assert client.get("/api/reviews/quota").json()["used"] == 4
+
+    # Creating a new review now succeeds (back to 5 / 5), and auto_delete_oldest=True works at 5 / 5
+    ok_new = client.post(
+        "/api/reviews",
+        json={"drawing_id": up6.json()["id"], "part_category": "Mounting Plate", "ai_mode": "rules_only"},
+    )
+    assert ok_new.status_code == 200
+    assert client.get("/api/reviews/quota").json()["used"] == 5
+
+    up7 = client.post("/api/drawings/upload", files={"file": ("dwg_7.pdf", pdf_b, "application/pdf")})
+    auto_del = client.post(
+        "/api/reviews",
+        json={
+            "drawing_id": up7.json()["id"],
+            "part_category": "Mounting Plate",
+            "ai_mode": "rules_only",
+            "auto_delete_oldest": True,
+        },
+    )
+    assert auto_del.status_code == 200
+    assert client.get("/api/reviews/quota").json()["used"] == 5
