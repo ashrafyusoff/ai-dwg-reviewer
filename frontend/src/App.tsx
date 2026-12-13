@@ -4,6 +4,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { Layout } from '@/components/Layout'
 import { AgentsPage } from '@/pages/AgentsPage'
 import { DashboardPage } from '@/pages/DashboardPage'
+import { LoginPage } from '@/pages/LoginPage'
 import { NewReviewPage } from '@/pages/NewReviewPage'
 import { ReferenceLibraryPage } from '@/pages/ReferenceLibraryPage'
 import { ReviewHistoryPage } from '@/pages/ReviewHistoryPage'
@@ -17,6 +18,7 @@ export function App() {
     <TooltipProvider>
       <BrowserRouter>
         <Routes>
+          <Route path="/login" element={<LoginPage />} />
           <Route element={<Layout />}>
             <Route path="/" element={<DashboardPage />} />
             <Route path="/reviews/new" element={<NewReviewPage />} />

@@ -14,6 +14,7 @@ DEFAULT_SETTINGS: dict = {
         "company_name": "",
         "default_reviewer": "",
         "max_reviews_per_user": 5,
+        "require_login": False,
     },
     "pdf": {
         "viewer_dpi": 150,

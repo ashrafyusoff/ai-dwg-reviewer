@@ -1,4 +1,4 @@
-"""Tests for Gemini, DeepSeek, and Azure AI adapters + error handling."""
+"""Tests for Gemini and Azure AI (Copilot) adapters + error handling."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,6 @@ import pytest
 
 from app.services.ai.azure import AzureProvider
 from app.services.ai.base import ImagePart, ProviderError, ProviderSettings, TextPart, parse_json_text
-from app.services.ai.deepseek import DeepSeekProvider
 from app.services.ai.gemini import GeminiProvider
 
 
@@ -47,27 +46,6 @@ def test_gemini_connection_and_multimodal_generate():
     parts = seen["body"]["contents"][0]["parts"]
     assert any("inlineData" in pt for pt in parts)
     assert parse_json_text(out.text)["summary"] == "ok"
-
-
-def test_deepseek_text_only_respects_capability_and_reasoner():
-    seen = {}
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        if req.method == "GET":
-            return httpx.Response(200, json={"data": [{"id": "deepseek-chat"}, {"id": "deepseek-reasoner"}]})
-        seen["body"] = json.loads(req.content.decode())
-        return httpx.Response(
-            200,
-            json={"model": "deepseek-chat", "choices": [{"message": {"content": '{"summary":"ds ok","findings":[]}'}, "finish_reason": "stop"}], "usage": {"total_tokens": 50}},
-        )
-
-    p = DeepSeekProvider(ProviderSettings(provider="deepseek", api_key="ds-key", model="deepseek-chat", supports_vision=False), transport=_mock_transport(handler))
-    assert p.capabilities().vision is False
-    assert p.test_connection()["ok"] is True
-
-    p.generate("sys", [TextPart("extracted text"), ImagePart(b"png", "Page 1")])
-    # Must send string content (no image_url) because supports_vision is False
-    assert isinstance(seen["body"]["messages"][1]["content"], str)
 
 
 def test_azure_all_three_api_styles_and_connection_test():
@@ -115,7 +93,10 @@ def test_provider_error_handling_auth_timeout_unavailable_invalid_json():
     def raise_timeout(_r):
         raise httpx.ReadTimeout("timed out")
 
-    p_to = DeepSeekProvider(ProviderSettings(provider="deepseek", api_key="k", model="deepseek-chat"), transport=_mock_transport(raise_timeout))
+    p_to = AzureProvider(
+        ProviderSettings(provider="azure", endpoint="https://x.openai.azure.com", api_key="k", model="dep"),
+        transport=_mock_transport(raise_timeout),
+    )
     with pytest.raises(ProviderError) as exc:
         p_to.generate("sys", [TextPart("hi")])
     assert exc.value.kind == "timeout"

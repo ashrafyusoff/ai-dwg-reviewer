@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from .. import config, database, models
-from ..services import report_generator, review_engine, settings_service, storage
+from ..services import auth_service, report_generator, review_engine, settings_service, storage
 from ..services.rule_engine import DOUBLE_CHECK, FAIL, NOT_CHECKED, PASS, STATUSES
 
 router = APIRouter(prefix="/api", tags=["reviews"])
@@ -286,17 +286,18 @@ def _save_metadata_options(db: Session, payload: ReviewCreate) -> None:
 
 
 @router.get("/reviews/quota")
-def get_review_quota(owner_id: str = "local-user", db: Session = Depends(database.get_db)) -> dict:
+def get_review_quota(request: Request, owner_id: str | None = None, db: Session = Depends(database.get_db)) -> dict:
+    resolved_owner = owner_id or auth_service.get_current_owner_id(request, db)
     limit = _max_reviews_limit(db)
     rows = (
         db.query(models.Review)
-        .filter(models.Review.owner_id == owner_id)
+        .filter(models.Review.owner_id == resolved_owner)
         .order_by(models.Review.created_at.asc())
         .all()
     )
     used = len(rows)
     return {
-        "owner_id": owner_id,
+        "owner_id": resolved_owner,
         "used": used,
         "limit": limit,
         "remaining": max(0, limit - used),
@@ -308,13 +309,19 @@ def get_review_quota(owner_id: str = "local-user", db: Session = Depends(databas
 
 @router.get("/reviews")
 def list_reviews(
+    request: Request,
     q: str | None = None,
     status: str | None = None,
     provider: str | None = None,
     decision: str | None = None,
     db: Session = Depends(database.get_db),
 ) -> list[dict]:
-    query = db.query(models.Review).order_by(models.Review.created_at.desc())
+    owner_id = auth_service.get_current_owner_id(request, db)
+    query = (
+        db.query(models.Review)
+        .filter(models.Review.owner_id == owner_id)
+        .order_by(models.Review.created_at.desc())
+    )
     if status:
         query = query.filter(models.Review.status == status)
     if provider:
@@ -333,14 +340,14 @@ def list_reviews(
 
 
 @router.post("/reviews")
-def create_review(payload: ReviewCreate, db: Session = Depends(database.get_db)) -> dict:
+def create_review(payload: ReviewCreate, request: Request, db: Session = Depends(database.get_db)) -> dict:
     drawing = db.get(models.Drawing, payload.drawing_id)
     if not drawing:
         raise HTTPException(status_code=404, detail="Drawing not found.")
     if payload.ai_mode not in ("ai", "rules_only", "test_mode"):
         raise HTTPException(status_code=400, detail="ai_mode must be 'ai', 'rules_only', or 'test_mode'.")
 
-    owner_id = "local-user"
+    owner_id = auth_service.get_current_owner_id(request, db)
     limit = _max_reviews_limit(db)
     existing = (
         db.query(models.Review)

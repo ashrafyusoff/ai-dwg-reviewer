@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import config, database
-from .routers import agents, dashboard, documents, drawings, reviews, rules, settings
+from .routers import agents, auth, dashboard, documents, drawings, reviews, rules, settings
 from .services import seed
 
 
@@ -58,6 +58,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth.router)
 app.include_router(dashboard.router)
 app.include_router(drawings.router)
 app.include_router(documents.router)

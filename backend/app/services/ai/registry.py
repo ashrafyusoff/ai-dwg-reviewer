@@ -10,12 +10,10 @@ from ... import models
 from .. import credentials, settings_service
 from .azure import AzureProvider
 from .base import AIProvider, ProviderError, ProviderSettings
-from .deepseek import DeepSeekProvider
 from .gemini import GeminiProvider
 
 PROVIDERS: dict[str, type[AIProvider]] = {
     "gemini": GeminiProvider,
-    "deepseek": DeepSeekProvider,
     "azure": AzureProvider,
 }
 
@@ -31,24 +29,13 @@ PROVIDER_INFO = {
         "suggested_models": ["gemini-2.5-flash", "gemini-2.5-pro"],
         "fields": ["api_key", "model"],
     },
-    "deepseek": {
-        "display_name": "DeepSeek Agent",
-        "vendor": "DeepSeek",
-        "tier_badge": "Personal Testing • Low-Cost API",
-        "free_tier_status": "No permanent free API tier (pay-as-you-go balance required; DeepSeek's free tier is web/app chat only).",
-        "usage_remark": "Low-cost option for personal testing with non-confidential drawings. Not recommended for confidential company supplier drawings unless approved by company IT.",
-        "description": "DeepSeek API (OpenAI-compatible). Public chat models are text-only, so locally extracted drawing text and features are analysed.",
-        "key_url": "https://platform.deepseek.com/api_keys",
-        "suggested_models": ["deepseek-chat", "deepseek-reasoner"],
-        "fields": ["api_key", "model", "supports_vision"],
-    },
     "azure": {
-        "display_name": "Azure AI Agent",
+        "display_name": "Azure AI (Copilot)",
         "vendor": "Microsoft",
         "tier_badge": "Production • Company Drawings",
         "free_tier_status": "Enterprise / corporate Azure subscription deployment (billed to company Azure tenant).",
         "usage_remark": "Recommended for production runs and confidential company/supplier drawings. Runs within your company's Azure tenant with enterprise privacy and compliance controls.",
-        "description": "Azure OpenAI / Azure AI Foundry model deployment. Requires your own deployed model endpoint (not Microsoft 365 Copilot).",
+        "description": "Azure OpenAI / Azure AI Foundry model deployment. Connects to your company's deployed Azure model endpoint (Microsoft 365 Copilot chat itself does not expose a general-purpose API).",
         "key_url": "https://ai.azure.com/",
         "suggested_models": [],
         "fields": ["endpoint", "api_key", "model", "api_style", "api_version", "supports_vision"],
@@ -57,7 +44,6 @@ PROVIDER_INFO = {
 
 DEFAULTS = {
     "gemini": {"model": "gemini-2.5-pro", "supports_vision": True},
-    "deepseek": {"model": "deepseek-chat", "supports_vision": False},
     "azure": {"model": "", "api_style": "azure_openai", "api_version": "2024-10-21", "supports_vision": True},
 }
 

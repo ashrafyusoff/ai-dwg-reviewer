@@ -1,4 +1,4 @@
-"""AI Agent Settings router (Gemini, DeepSeek, Azure AI).
+"""AI Agent Settings router (Gemini, Azure AI (Copilot)).
 
 API keys are never sent back to the browser — only masked hints and key sources.
 """
@@ -58,7 +58,7 @@ def _serialize_agent(db: Session, row: models.AgentConfig) -> dict:
 @router.get("")
 def list_agents(db: Session = Depends(database.get_db)) -> list[dict]:
     registry.ensure_agent_rows(db)
-    order = ["gemini", "deepseek", "azure"]
+    order = ["gemini", "azure"]
     rows = {r.provider: r for r in db.query(models.AgentConfig).all()}
     return [_serialize_agent(db, rows[p]) for p in order if p in rows]
 

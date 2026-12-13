@@ -67,7 +67,7 @@ export function NewReviewPage() {
 
   // Step 4: AI Agent
   const [agents, setAgents] = useState<AgentInfo[]>([])
-  const [provider, setProvider] = useState<'gemini' | 'deepseek' | 'azure'>('gemini')
+  const [provider, setProvider] = useState<'gemini' | 'azure'>('gemini')
   const [aiMode, setAiMode] = useState<'ai' | 'rules_only' | 'test_mode'>('ai')
 
   // Step 5: Execution Progress & 5-review quota
@@ -89,8 +89,9 @@ export function NewReviewPage() {
       api.listAgents(),
       api.getSettings(),
       api.reviewQuota(),
+      api.authMe(),
     ])
-      .then(([opts, stds, refs, cls, ags, cfg, q]) => {
+      .then(([opts, stds, refs, cls, ags, cfg, q, auth]) => {
         setOptions(opts)
         setStandards(stds)
         setReferences(refs)
@@ -99,9 +100,11 @@ export function NewReviewPage() {
         setQuota(q)
         const def = ags.find((a) => a.is_default) || ags[0]
         if (def) setProvider(def.provider)
-        // If no cloud agent has an API key configured yet, keep 'ai' visible but let user see clear status
-        if (cfg.settings.general.default_reviewer) {
-          setForm((f) => ({ ...f, reviewer: cfg.settings.general.default_reviewer }))
+        const defaultReviewer =
+          (auth.authenticated && auth.user ? auth.user.name || auth.user.email : '') ||
+          cfg.settings.general.default_reviewer
+        if (defaultReviewer) {
+          setForm((f) => ({ ...f, reviewer: f.reviewer || defaultReviewer }))
         }
       })
       .catch((e) => toast.error(e.message))
@@ -603,7 +606,7 @@ export function NewReviewPage() {
             <div>
               <CardTitle className="text-base">Step 4: Select AI Reviewing Agent & Analysis Mode</CardTitle>
               <CardDescription>
-                Switch between Gemini, DeepSeek, and Azure AI without changing the review workflow. No silent fallback occurs if an API fails.
+                Switch between Gemini and Azure AI (Copilot) without changing the review workflow. No silent fallback occurs if an API fails.
               </CardDescription>
             </div>
             <Link to="/agents">
@@ -647,7 +650,7 @@ export function NewReviewPage() {
 
           {aiMode === 'ai' && (
             <>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {agents.map((ag) => {
                   const active = provider === ag.provider
                   const ready = ag.enabled && ag.has_api_key && Boolean(ag.model)

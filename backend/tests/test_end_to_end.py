@@ -17,6 +17,7 @@ def client(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("MDR_DISABLE_KEYRING", "1")
     # Reconfigure app data dir and DB to isolated temporary directory
     from app import config, database
+    from app.services import auth_service
     from app.services.ai import registry
 
     config.DATA_DIR = (tmp_path / "app_data").resolve()
@@ -25,12 +26,14 @@ def client(tmp_path: Path, monkeypatch):
     database.engine = database.build_engine(config.database_url())
     database.SessionLocal.configure(bind=database.engine)
     registry.TEST_TRANSPORT = None
+    auth_service.OAUTH_TRANSPORT = None
 
     from app.main import app
 
     with TestClient(app) as c:
         yield c
     registry.TEST_TRANSPORT = None
+    auth_service.OAUTH_TRANSPORT = None
     database.engine.dispose()
 
 
@@ -251,9 +254,13 @@ def test_provider_failure_never_silently_switches_provider(client: TestClient):
     from app.services import seed
     from app.services.ai import registry
 
+    # Only Gemini and Azure AI (Copilot) are listed
+    agents = [a["provider"] for a in client.get("/api/agents").json()]
+    assert agents == ["gemini", "azure"]
+
     registry.TEST_TRANSPORT = httpx.MockTransport(lambda _r: httpx.Response(503, json={"error": {"message": "Down"}}))
     client.put("/api/agents/gemini", json={"enabled": True, "model": "gemini-2.5-pro", "api_key": "k1"})
-    client.put("/api/agents/deepseek", json={"enabled": True, "model": "deepseek-chat", "api_key": "k2"})
+    client.put("/api/agents/azure", json={"enabled": True, "endpoint": "https://x.openai.azure.com", "model": "gpt-4o", "api_key": "k2"})
 
     up = client.post("/api/drawings/upload", files={"file": ("d.pdf", seed.build_fictional_drawing_pdf(), "application/pdf")})
     rev = client.post("/api/reviews", json={"drawing_id": up.json()["id"], "provider": "gemini", "ai_mode": "ai"}).json()
@@ -376,3 +383,69 @@ def test_five_review_limit_linked_revisions_and_permanent_delete(client: TestCli
     )
     assert auto_del.status_code == 200
     assert client.get("/api/reviews/quota").json()["used"] == 5
+
+
+def test_google_sso_login_per_user_isolation_and_logout(client: TestClient):
+    from urllib.parse import parse_qs, urlparse
+
+    from app.services import auth_service, seed
+
+    def mock_oauth(req: httpx.Request) -> httpx.Response:
+        if "oauth2.googleapis.com/token" in str(req.url):
+            return httpx.Response(200, json={"access_token": "mock-access-tok", "token_type": "Bearer"})
+        if "openidconnect.googleapis.com/v1/userinfo" in str(req.url):
+            return httpx.Response(
+                200,
+                json={
+                    "sub": "google-sub-123",
+                    "email": "engineer@example.com",
+                    "name": "Test Engineer",
+                    "picture": "https://example.com/avatar.png",
+                },
+            )
+        return httpx.Response(404)
+
+    auth_service.OAUTH_TRANSPORT = httpx.MockTransport(mock_oauth)
+
+    # Create a review while unauthenticated (owner_id = local-user)
+    up_local = client.post("/api/drawings/upload", files={"file": ("local.pdf", seed.build_fictional_drawing_pdf(), "application/pdf")})
+    client.post("/api/reviews", json={"drawing_id": up_local.json()["id"], "ai_mode": "rules_only"}).raise_for_status()
+    assert client.get("/api/reviews/quota").json()["used"] == 1
+
+    # Configure Google SSO
+    cfg = client.put(
+        "/api/auth/google/config",
+        json={"client_id": "test-client-id.apps.googleusercontent.com", "client_secret": "test-secret"},
+    )
+    assert cfg.status_code == 200
+    assert cfg.json()["google_configured"] is True
+
+    # Start login -> redirects to Google with state cookie
+    login_res = client.get("/api/auth/google/login", follow_redirects=False)
+    assert login_res.status_code == 302
+    loc = urlparse(login_res.headers["location"])
+    assert "accounts.google.com" in loc.netloc
+    state = parse_qs(loc.query)["state"][0]
+
+    # Callback exchanges code -> sets mdr_session cookie & redirects to /
+    cb = client.get(f"/api/auth/google/callback?code=auth-code-123&state={state}", follow_redirects=False)
+    assert cb.status_code == 302
+    assert cb.headers["location"] == "/"
+
+    me = client.get("/api/auth/me").json()
+    assert me["authenticated"] is True
+    assert me["user"]["email"] == "engineer@example.com"
+
+    # Signed-in Google user gets an isolated review container quota (0 used, separate from local-user)
+    assert client.get("/api/reviews/quota").json()["used"] == 0
+    assert len(client.get("/api/reviews").json()) == 0
+
+    up_sso = client.post("/api/drawings/upload", files={"file": ("sso.pdf", seed.build_fictional_drawing_pdf(), "application/pdf")})
+    client.post("/api/reviews", json={"drawing_id": up_sso.json()["id"], "ai_mode": "rules_only"}).raise_for_status()
+    assert client.get("/api/reviews/quota").json()["used"] == 1
+
+    # Logout clears session cookie -> returns to local-user scope
+    out = client.post("/api/auth/logout")
+    assert out.status_code == 200
+    assert client.get("/api/auth/me").json()["authenticated"] is False
+    assert client.get("/api/reviews/quota").json()["owner_id"] == "local-user"

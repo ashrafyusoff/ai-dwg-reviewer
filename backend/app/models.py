@@ -20,6 +20,21 @@ class Setting(Base):
     value: Mapped[Any] = mapped_column(JSON)
 
 
+class User(Base):
+    """Authenticated user account (Google SSO / future Entra ID SSO)."""
+
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(255), default="")
+    picture: Mapped[str] = mapped_column(String(600), default="")
+    provider: Mapped[str] = mapped_column(String(30), default="google")
+    provider_sub: Mapped[str] = mapped_column(String(200), default="")
+    role: Mapped[str] = mapped_column(String(30), default="engineer")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_login_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class AgentConfig(Base):
     """Non-secret AI provider configuration. API keys live in the OS credential store."""
 

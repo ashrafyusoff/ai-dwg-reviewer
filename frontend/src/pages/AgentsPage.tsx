@@ -38,7 +38,7 @@ export function AgentsPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">AI Agent Settings</h1>
         <p className="text-sm text-muted-foreground">
-          Configure Google Gemini, DeepSeek, and Microsoft Azure AI behind one unified review interface. Switch agents anytime without changing the workflow.
+          Configure Google Gemini (Free Tier / Personal Testing) and Microsoft Azure AI (Copilot) (Company Production) behind one unified review interface. Switch agents anytime without changing the workflow.
         </p>
       </div>
 
@@ -130,7 +130,7 @@ export function AgentsPage() {
       </Card>
 
       {/* Individual Agent Configuration Cards */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {agents.map((agent) => (
           <AgentCard key={agent.provider} agent={agent} onSaved={load} />
         ))}

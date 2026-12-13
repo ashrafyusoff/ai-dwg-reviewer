@@ -1,6 +1,7 @@
 import type {
   AgentInfo,
   AppSettingsResponse,
+  AuthStatus,
   ChecklistItem,
   DashboardData,
   DrawingInfo,
@@ -37,6 +38,15 @@ const jsonInit = (method: string, body?: unknown): RequestInit => ({
 
 export const api = {
   health: () => request<{ status: string; app: string; version: string; data_dir: string }>('/api/health'),
+  authMe: () => request<AuthStatus>('/api/auth/me'),
+  updateGoogleAuthConfig: (data: {
+    client_id?: string
+    client_secret?: string
+    redirect_uri?: string
+    require_login?: boolean
+    clear_credentials?: boolean
+  }) => request<AuthStatus>('/api/auth/google/config', jsonInit('PUT', data)),
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
   dashboard: () => request<DashboardData>('/api/dashboard'),
 
   // Drawings

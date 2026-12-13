@@ -96,7 +96,7 @@ export function ReviewWorkspacePage() {
       setReviewerComments(data.reviewer_comments || '')
       setFinalAssessment(data.final_assessment || '')
       setFinalDecision(data.final_decision || '')
-      if (data.provider && ['gemini', 'deepseek', 'azure'].includes(data.provider)) {
+      if (data.provider && ['gemini', 'azure'].includes(data.provider)) {
         setRerunProvider(data.provider)
       }
       setRerunMode(data.ai_mode || 'ai')

@@ -119,8 +119,7 @@ export function ReviewHistoryPage() {
               <SelectContent>
                 <SelectItem value="all">All Agents</SelectItem>
                 <SelectItem value="gemini">Gemini</SelectItem>
-                <SelectItem value="deepseek">DeepSeek</SelectItem>
-                <SelectItem value="azure">Azure AI</SelectItem>
+                <SelectItem value="azure">Azure AI (Copilot)</SelectItem>
                 <SelectItem value="rules_only">Rules Only</SelectItem>
               </SelectContent>
             </Select>

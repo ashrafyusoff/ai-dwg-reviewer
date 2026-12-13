@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Database, FolderOpen, Save, Sparkles } from 'lucide-react'
+import { Database, FolderOpen, KeyRound, Save, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -9,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api, formatBytes } from '@/lib/api'
-import type { AppSettingsResponse } from '@/types/api'
+import type { AppSettingsResponse, AuthStatus } from '@/types/api'
 
 export function SettingsPage() {
   const [data, setData] = useState<AppSettingsResponse | null>(null)
@@ -38,12 +39,16 @@ export function SettingsPage() {
     max_extracted_features: 400,
   })
   const [storage, setStorage] = useState({ data_dir: '', report_output_dir: '' })
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null)
+  const [ssoClientId, setSsoClientId] = useState('')
+  const [ssoClientSecret, setSsoClientSecret] = useState('')
+  const [ssoRedirectUri, setSsoRedirectUri] = useState('http://127.0.0.1:5173/api/auth/google/callback')
+  const [ssoRequireLogin, setSsoRequireLogin] = useState(false)
 
   const load = () => {
     setLoading(true)
-    api
-      .getSettings()
-      .then((res) => {
+    Promise.all([api.getSettings(), api.authMe()])
+      .then(([res, auth]) => {
         setData(res)
         setGeneral(res.settings.general)
         setPdf(res.settings.pdf)
@@ -52,6 +57,9 @@ export function SettingsPage() {
           data_dir: res.storage.configured_data_dir,
           report_output_dir: res.storage.report_output_dir,
         })
+        setAuthStatus(auth)
+        setSsoRedirectUri(auth.redirect_uri || 'http://127.0.0.1:5173/api/auth/google/callback')
+        setSsoRequireLogin(auth.require_login)
       })
       .catch((e) => toast.error(e.message))
       .finally(() => setLoading(false))
@@ -122,8 +130,7 @@ export function SettingsPage() {
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="gemini">Gemini Agent</SelectItem>
-                  <SelectItem value="deepseek">DeepSeek Agent</SelectItem>
-                  <SelectItem value="azure">Azure AI Agent</SelectItem>
+                  <SelectItem value="azure">Azure AI (Copilot)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -353,6 +360,106 @@ export function SettingsPage() {
               </TableBody>
             </Table>
           )}
+        </CardContent>
+      </Card>
+
+      {/* Google SSO Configuration */}
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-primary" />
+                Single Sign-On (Google OAuth 2.0)
+              </CardTitle>
+              <CardDescription>
+                Allow engineers to sign in with their Google account. Each signed-in user gets isolated reviews and a 5-container quota.
+              </CardDescription>
+            </div>
+            {authStatus && (
+              <Badge variant={authStatus.google_configured ? 'default' : 'secondary'}>
+                {authStatus.google_configured ? 'Configured' : 'Not Configured'}
+              </Badge>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4 text-xs">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-1">
+              <Label className="text-xs">Google OAuth Client ID</Label>
+              <Input
+                placeholder={authStatus?.google_client_id_masked || 'xxxx.apps.googleusercontent.com'}
+                value={ssoClientId}
+                onChange={(e) => setSsoClientId(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Google OAuth Client Secret</Label>
+              <Input
+                type="password"
+                placeholder={authStatus?.has_client_secret ? 'Saved in Credential Manager — enter to replace' : 'GOCSPX-...'}
+                value={ssoClientSecret}
+                onChange={(e) => setSsoClientSecret(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1 md:col-span-2">
+              <Label className="text-xs">Authorized Redirect URI (copy into Google Cloud Console)</Label>
+              <Input value={ssoRedirectUri} onChange={(e) => setSsoRedirectUri(e.target.value)} />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between border rounded p-2.5">
+            <div>
+              <div className="font-medium">Require Google SSO Sign-In</div>
+              <div className="text-[11px] text-muted-foreground">
+                When enabled, visitors must sign in at /login before accessing the dashboard.
+              </div>
+            </div>
+            <Switch checked={ssoRequireLogin} onCheckedChange={setSsoRequireLogin} />
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              disabled={saving}
+              onClick={async () => {
+                setSaving(true)
+                try {
+                  const res = await api.updateGoogleAuthConfig({
+                    client_id: ssoClientId.trim() || undefined,
+                    client_secret: ssoClientSecret.trim() || undefined,
+                    redirect_uri: ssoRedirectUri.trim(),
+                    require_login: ssoRequireLogin,
+                  })
+                  setAuthStatus(res)
+                  setSsoClientId('')
+                  setSsoClientSecret('')
+                  toast.success('Google SSO settings saved.')
+                } catch (e) {
+                  toast.error(e instanceof Error ? e.message : 'Save failed')
+                } finally {
+                  setSaving(false)
+                }
+              }}
+            >
+              <Save className="h-3.5 w-3.5 mr-1.5" />
+              Save Google SSO Settings
+            </Button>
+            {authStatus?.google_configured && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={async () => {
+                  const res = await api.updateGoogleAuthConfig({ clear_credentials: true, require_login: false })
+                  setAuthStatus(res)
+                  setSsoRequireLogin(false)
+                  toast.success('Google SSO credentials cleared.')
+                }}
+              >
+                Clear Credentials
+              </Button>
+            )}
+          </div>
         </CardContent>
       </Card>
     </div>

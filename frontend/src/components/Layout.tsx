@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { NavLink, Outlet } from 'react-router-dom'
+import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
 import {
   BookOpen,
   Bot,
@@ -8,14 +8,18 @@ import {
   FolderKanban,
   History,
   LayoutDashboard,
+  LogIn,
+  LogOut,
   Moon,
   Settings,
   ShieldCheck,
   Sun,
 } from 'lucide-react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import type { AuthStatus } from '@/types/api'
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -29,8 +33,10 @@ const NAV_ITEMS = [
 ]
 
 export function Layout() {
+  const navigate = useNavigate()
   const [dark, setDark] = useState(false)
   const [backendOk, setBackendOk] = useState<boolean | null>(null)
+  const [auth, setAuth] = useState<AuthStatus | null>(null)
 
   useEffect(() => {
     api
@@ -45,13 +51,36 @@ export function Layout() {
         document.documentElement.classList.toggle('dark', isDark)
       })
       .catch(() => {})
-  }, [])
+    api
+      .authMe()
+      .then((res) => {
+        setAuth(res)
+        if (res.require_login && !res.authenticated) {
+          navigate('/login', { replace: true })
+        }
+      })
+      .catch(() => {})
+  }, [navigate])
 
   const toggleTheme = () => {
     const next = !dark
     setDark(next)
     document.documentElement.classList.toggle('dark', next)
     api.patchSettings('general', { theme: next ? 'dark' : 'light' }).catch(() => {})
+  }
+
+  const handleLogout = async () => {
+    try {
+      await api.logout()
+      toast.success('Signed out.')
+      const refreshed = await api.authMe()
+      setAuth(refreshed)
+      if (refreshed.require_login) {
+        navigate('/login')
+      }
+    } catch {
+      toast.error('Logout failed')
+    }
   }
 
   return (
@@ -89,7 +118,41 @@ export function Layout() {
           ))}
         </nav>
 
-        <div className="p-3 border-t space-y-2 text-xs">
+        <div className="p-3 border-t space-y-2.5 text-xs">
+          {/* SSO User Section */}
+          {auth?.authenticated && auth.user ? (
+            <div className="flex items-center justify-between gap-2 p-2 rounded-md bg-secondary/60 border">
+              <div className="flex items-center gap-2 min-w-0">
+                {auth.user.picture ? (
+                  <img
+                    src={auth.user.picture}
+                    alt={auth.user.name}
+                    className="h-6 w-6 rounded-full shrink-0"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <div className="h-6 w-6 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-[10px] font-semibold shrink-0">
+                    {(auth.user.name || auth.user.email).slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="font-medium truncate text-[11px]">{auth.user.name}</div>
+                  <div className="text-[10px] text-muted-foreground truncate">{auth.user.email}</div>
+                </div>
+              </div>
+              <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0" onClick={handleLogout} title="Sign out">
+                <LogOut className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ) : (
+            <Link to="/login" className="block">
+              <Button variant="outline" size="sm" className="w-full h-7 text-xs justify-start">
+                <LogIn className="h-3.5 w-3.5 mr-1.5" />
+                Sign in with Google (SSO)
+              </Button>
+            </Link>
+          )}
+
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-muted-foreground">
               <span

@@ -69,7 +69,7 @@ export interface DrawingInfo {
 }
 
 export interface AgentInfo {
-  provider: 'gemini' | 'deepseek' | 'azure'
+  provider: 'gemini' | 'azure'
   display_name: string
   vendor: string
   tier_badge: string
@@ -383,6 +383,7 @@ export interface AppSettingsResponse {
       company_name: string
       default_reviewer: string
       max_reviews_per_user: number
+      require_login?: boolean
     }
     pdf: {
       viewer_dpi: number
@@ -415,4 +416,24 @@ export interface AppSettingsResponse {
     database_file: string
     folders: Record<string, { path: string; exists: boolean; file_count: number; size_bytes: number }>
   }
+}
+
+export interface AuthUser {
+  id: number
+  email: string
+  name: string
+  picture: string
+  provider: string
+  role: string
+  last_login_at: string | null
+}
+
+export interface AuthStatus {
+  authenticated: boolean
+  user: AuthUser | null
+  google_configured: boolean
+  google_client_id_masked: string
+  has_client_secret: boolean
+  redirect_uri: string
+  require_login: boolean
 }
