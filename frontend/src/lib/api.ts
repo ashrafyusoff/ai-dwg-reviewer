@@ -39,10 +39,13 @@ const jsonInit = (method: string, body?: unknown): RequestInit => ({
 export const api = {
   health: () => request<{ status: string; app: string; version: string; data_dir: string }>('/api/health'),
   authMe: () => request<AuthStatus>('/api/auth/me'),
+  localLogin: (name: string, email: string) =>
+    request<AuthStatus>('/api/auth/local-login', jsonInit('POST', { name, email })),
+  googleTokenLogin: (credential: string) =>
+    request<AuthStatus>('/api/auth/google/token', jsonInit('POST', { credential })),
+  updateProfile: (data: { name?: string }) => request<AuthStatus>('/api/auth/profile', jsonInit('PUT', data)),
   updateGoogleAuthConfig: (data: {
     client_id?: string
-    client_secret?: string
-    redirect_uri?: string
     require_login?: boolean
     clear_credentials?: boolean
   }) => request<AuthStatus>('/api/auth/google/config', jsonInit('PUT', data)),

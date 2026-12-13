@@ -18,7 +18,6 @@ ENV_KEYS = {
     "gemini": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
     "azure": ["AZURE_OPENAI_API_KEY", "AZURE_AI_API_KEY"],
     "google_oauth_client_id": ["GOOGLE_OAUTH_CLIENT_ID"],
-    "google_oauth_client_secret": ["GOOGLE_OAUTH_CLIENT_SECRET"],
 }
 
 _memory_store: dict[str, str] = {}  # used only when keyring is unavailable (and in tests)

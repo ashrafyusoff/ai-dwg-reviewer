@@ -6,6 +6,7 @@ import { AgentsPage } from '@/pages/AgentsPage'
 import { DashboardPage } from '@/pages/DashboardPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { NewReviewPage } from '@/pages/NewReviewPage'
+import { ProfilePage } from '@/pages/ProfilePage'
 import { ReferenceLibraryPage } from '@/pages/ReferenceLibraryPage'
 import { ReviewHistoryPage } from '@/pages/ReviewHistoryPage'
 import { ReviewWorkspacePage } from '@/pages/ReviewWorkspacePage'
@@ -29,6 +30,7 @@ export function App() {
             <Route path="/history" element={<ReviewHistoryPage />} />
             <Route path="/agents" element={<AgentsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/profile" element={<ProfilePage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

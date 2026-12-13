@@ -385,18 +385,15 @@ def test_five_review_limit_linked_revisions_and_permanent_delete(client: TestCli
     assert client.get("/api/reviews/quota").json()["used"] == 5
 
 
-def test_google_sso_login_per_user_isolation_and_logout(client: TestClient):
-    from urllib.parse import parse_qs, urlparse
-
+def test_local_and_google_signin_per_user_isolation_and_logout(client: TestClient):
     from app.services import auth_service, seed
 
-    def mock_oauth(req: httpx.Request) -> httpx.Response:
-        if "oauth2.googleapis.com/token" in str(req.url):
-            return httpx.Response(200, json={"access_token": "mock-access-tok", "token_type": "Bearer"})
-        if "openidconnect.googleapis.com/v1/userinfo" in str(req.url):
+    def mock_tokeninfo(req: httpx.Request) -> httpx.Response:
+        if "oauth2.googleapis.com/tokeninfo" in str(req.url):
             return httpx.Response(
                 200,
                 json={
+                    "aud": "test-client-id.apps.googleusercontent.com",
                     "sub": "google-sub-123",
                     "email": "engineer@example.com",
                     "name": "Test Engineer",
@@ -405,38 +402,38 @@ def test_google_sso_login_per_user_isolation_and_logout(client: TestClient):
             )
         return httpx.Response(404)
 
-    auth_service.OAUTH_TRANSPORT = httpx.MockTransport(mock_oauth)
+    auth_service.OAUTH_TRANSPORT = httpx.MockTransport(mock_tokeninfo)
 
     # Create a review while unauthenticated (owner_id = local-user)
     up_local = client.post("/api/drawings/upload", files={"file": ("local.pdf", seed.build_fictional_drawing_pdf(), "application/pdf")})
     client.post("/api/reviews", json={"drawing_id": up_local.json()["id"], "ai_mode": "rules_only"}).raise_for_status()
     assert client.get("/api/reviews/quota").json()["used"] == 1
 
-    # Configure Google SSO
+    # 1. Instant local profile sign-in isolates reviews to that email
+    loc_login = client.post("/api/auth/local-login", json={"name": "Ashraf", "email": "ashraf@company.com"})
+    assert loc_login.status_code == 200
+    assert loc_login.json()["authenticated"] is True
+    assert client.get("/api/reviews/quota").json()["owner_id"] == "ashraf@company.com"
+    assert client.get("/api/reviews/quota").json()["used"] == 0
+
+    # 2. Configure single Google Client ID (no secret/redirect URI needed) & sign in via Google GIS token
     cfg = client.put(
         "/api/auth/google/config",
-        json={"client_id": "test-client-id.apps.googleusercontent.com", "client_secret": "test-secret"},
+        json={"client_id": "test-client-id.apps.googleusercontent.com"},
     )
     assert cfg.status_code == 200
     assert cfg.json()["google_configured"] is True
 
-    # Start login -> redirects to Google with state cookie
-    login_res = client.get("/api/auth/google/login", follow_redirects=False)
-    assert login_res.status_code == 302
-    loc = urlparse(login_res.headers["location"])
-    assert "accounts.google.com" in loc.netloc
-    state = parse_qs(loc.query)["state"][0]
-
-    # Callback exchanges code -> sets mdr_session cookie & redirects to /
-    cb = client.get(f"/api/auth/google/callback?code=auth-code-123&state={state}", follow_redirects=False)
-    assert cb.status_code == 302
-    assert cb.headers["location"] == "/"
+    g_res = client.post("/api/auth/google/token", json={"credential": "mock-google-id-token"})
+    assert g_res.status_code == 200
+    assert g_res.json()["user"]["email"] == "engineer@example.com"
+    assert g_res.json()["user"]["provider"] == "google"
 
     me = client.get("/api/auth/me").json()
     assert me["authenticated"] is True
     assert me["user"]["email"] == "engineer@example.com"
 
-    # Signed-in Google user gets an isolated review container quota (0 used, separate from local-user)
+    # Signed-in Google user gets an isolated review container quota (0 used, separate from local-user & local login)
     assert client.get("/api/reviews/quota").json()["used"] == 0
     assert len(client.get("/api/reviews").json()) == 0
 

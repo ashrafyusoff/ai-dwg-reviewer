@@ -431,9 +431,7 @@ export interface AuthUser {
 export interface AuthStatus {
   authenticated: boolean
   user: AuthUser | null
+  google_client_id: string
   google_configured: boolean
-  google_client_id_masked: string
-  has_client_secret: boolean
-  redirect_uri: string
   require_login: boolean
 }

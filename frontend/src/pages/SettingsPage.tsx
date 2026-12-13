@@ -41,8 +41,6 @@ export function SettingsPage() {
   const [storage, setStorage] = useState({ data_dir: '', report_output_dir: '' })
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null)
   const [ssoClientId, setSsoClientId] = useState('')
-  const [ssoClientSecret, setSsoClientSecret] = useState('')
-  const [ssoRedirectUri, setSsoRedirectUri] = useState('http://127.0.0.1:5173/api/auth/google/callback')
   const [ssoRequireLogin, setSsoRequireLogin] = useState(false)
 
   const load = () => {
@@ -58,7 +56,7 @@ export function SettingsPage() {
           report_output_dir: res.storage.report_output_dir,
         })
         setAuthStatus(auth)
-        setSsoRedirectUri(auth.redirect_uri || 'http://127.0.0.1:5173/api/auth/google/callback')
+        setSsoClientId(auth.google_client_id || '')
         setSsoRequireLogin(auth.require_login)
       })
       .catch((e) => toast.error(e.message))
@@ -363,56 +361,41 @@ export function SettingsPage() {
         </CardContent>
       </Card>
 
-      {/* Google SSO Configuration */}
+      {/* Google Sign-In Configuration */}
       <Card>
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between gap-2">
             <div>
               <CardTitle className="text-base flex items-center gap-2">
                 <KeyRound className="h-4 w-4 text-primary" />
-                Single Sign-On (Google OAuth 2.0)
+                Google Sign-In (Optional)
               </CardTitle>
               <CardDescription>
-                Allow engineers to sign in with their Google account. Each signed-in user gets isolated reviews and a 5-container quota.
+                Enables the browser Google account picker on Sign In & Profile pages (only 1 public Client ID needed — no secret or redirect URI).
               </CardDescription>
             </div>
             {authStatus && (
               <Badge variant={authStatus.google_configured ? 'default' : 'secondary'}>
-                {authStatus.google_configured ? 'Configured' : 'Not Configured'}
+                {authStatus.google_configured ? 'Enabled' : 'Not Configured'}
               </Badge>
             )}
           </div>
         </CardHeader>
         <CardContent className="space-y-4 text-xs">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1">
-              <Label className="text-xs">Google OAuth Client ID</Label>
-              <Input
-                placeholder={authStatus?.google_client_id_masked || 'xxxx.apps.googleusercontent.com'}
-                value={ssoClientId}
-                onChange={(e) => setSsoClientId(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">Google OAuth Client Secret</Label>
-              <Input
-                type="password"
-                placeholder={authStatus?.has_client_secret ? 'Saved in Credential Manager — enter to replace' : 'GOCSPX-...'}
-                value={ssoClientSecret}
-                onChange={(e) => setSsoClientSecret(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1 md:col-span-2">
-              <Label className="text-xs">Authorized Redirect URI (copy into Google Cloud Console)</Label>
-              <Input value={ssoRedirectUri} onChange={(e) => setSsoRedirectUri(e.target.value)} />
-            </div>
+          <div className="space-y-1">
+            <Label className="text-xs">Google Web Client ID</Label>
+            <Input
+              placeholder="xxxx.apps.googleusercontent.com"
+              value={ssoClientId}
+              onChange={(e) => setSsoClientId(e.target.value)}
+            />
           </div>
 
           <div className="flex items-center justify-between border rounded p-2.5">
             <div>
-              <div className="font-medium">Require Google SSO Sign-In</div>
+              <div className="font-medium">Require Sign-In</div>
               <div className="text-[11px] text-muted-foreground">
-                When enabled, visitors must sign in at /login before accessing the dashboard.
+                When enabled, visitors sign in (via Google or local profile) before opening the dashboard.
               </div>
             </div>
             <Switch checked={ssoRequireLogin} onCheckedChange={setSsoRequireLogin} />
@@ -426,15 +409,11 @@ export function SettingsPage() {
                 setSaving(true)
                 try {
                   const res = await api.updateGoogleAuthConfig({
-                    client_id: ssoClientId.trim() || undefined,
-                    client_secret: ssoClientSecret.trim() || undefined,
-                    redirect_uri: ssoRedirectUri.trim(),
+                    client_id: ssoClientId.trim(),
                     require_login: ssoRequireLogin,
                   })
                   setAuthStatus(res)
-                  setSsoClientId('')
-                  setSsoClientSecret('')
-                  toast.success('Google SSO settings saved.')
+                  toast.success('Sign-in settings saved.')
                 } catch (e) {
                   toast.error(e instanceof Error ? e.message : 'Save failed')
                 } finally {
@@ -443,7 +422,7 @@ export function SettingsPage() {
               }}
             >
               <Save className="h-3.5 w-3.5 mr-1.5" />
-              Save Google SSO Settings
+              Save Sign-In Settings
             </Button>
             {authStatus?.google_configured && (
               <Button
@@ -452,11 +431,12 @@ export function SettingsPage() {
                 onClick={async () => {
                   const res = await api.updateGoogleAuthConfig({ clear_credentials: true, require_login: false })
                   setAuthStatus(res)
+                  setSsoClientId('')
                   setSsoRequireLogin(false)
-                  toast.success('Google SSO credentials cleared.')
+                  toast.success('Google Client ID cleared.')
                 }}
               >
-                Clear Credentials
+                Clear Client ID
               </Button>
             )}
           </div>
