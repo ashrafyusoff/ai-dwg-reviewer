@@ -63,9 +63,9 @@ export function AgentsPage() {
             <TableHeader>
               <TableRow>
                 <TableHead>AI Agent</TableHead>
+                <TableHead>Recommended Use / Tier</TableHead>
                 <TableHead>Configuration</TableHead>
                 <TableHead>Model / Deployment</TableHead>
-                <TableHead>Capabilities</TableHead>
                 <TableHead>Status</TableHead>
               </TableRow>
             </TableHeader>
@@ -82,13 +82,24 @@ export function AgentsPage() {
                       )}
                     </div>
                   </TableCell>
+                  <TableCell className="text-xs max-w-[260px]">
+                    <Badge
+                      variant={a.provider === 'azure' ? 'default' : 'secondary'}
+                      className="text-[10px] mb-1"
+                    >
+                      {a.tier_badge || 'Configurable'}
+                    </Badge>
+                    <div className="text-[11px] text-muted-foreground leading-snug">{a.free_tier_status}</div>
+                  </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
                     {a.provider === 'azure' ? 'Endpoint, deployment & API key' : 'API key & model'}
                     {a.has_api_key ? ` (${a.api_key_masked} via ${a.api_key_source})` : ' — No key saved'}
                   </TableCell>
-                  <TableCell className="text-xs font-mono">{a.model || '—'}</TableCell>
-                  <TableCell className="text-xs">
-                    {a.capabilities?.vision ? 'Vision + Text' : 'Text-only (local PDF/OCR)'}
+                  <TableCell className="text-xs font-mono">
+                    <div>{a.model || '—'}</div>
+                    <div className="text-[10px] text-muted-foreground font-sans">
+                      {a.capabilities?.vision ? 'Vision + Text' : 'Text-only (local PDF/OCR)'}
+                    </div>
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-1.5">
@@ -212,7 +223,14 @@ function AgentCard({ agent, onSaved }: { agent: AgentInfo; onSaved: () => void }
         <div className="flex items-start justify-between gap-2">
           <div>
             <CardTitle className="text-base">{agent.display_name}</CardTitle>
-            <CardDescription className="text-xs mt-0.5">{agent.vendor}</CardDescription>
+            <CardDescription className="text-xs mt-0.5 flex items-center gap-1.5 flex-wrap">
+              <span>{agent.vendor}</span>
+              {agent.tier_badge && (
+                <Badge variant={agent.provider === 'azure' ? 'default' : 'secondary'} className="text-[10px]">
+                  {agent.tier_badge}
+                </Badge>
+              )}
+            </CardDescription>
           </div>
           <div className="flex items-center gap-2">
             <Label className="text-xs text-muted-foreground">Enabled</Label>
@@ -220,6 +238,17 @@ function AgentCard({ agent, onSaved }: { agent: AgentInfo; onSaved: () => void }
           </div>
         </div>
         <p className="text-xs text-muted-foreground pt-1 leading-relaxed">{agent.description}</p>
+        {agent.usage_remark && (
+          <div
+            className={
+              agent.provider === 'azure'
+                ? 'mt-2 p-2 rounded border border-blue-200 bg-blue-50/70 text-blue-900 dark:bg-blue-950/30 dark:border-blue-800 dark:text-blue-200 text-[11px] leading-snug'
+                : 'mt-2 p-2 rounded border border-amber-200 bg-amber-50/70 text-amber-900 dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-200 text-[11px] leading-snug'
+            }
+          >
+            <strong>Usage Remark:</strong> {agent.usage_remark}
+          </div>
+        )}
       </CardHeader>
 
       <CardContent className="space-y-3 text-xs flex-1 flex flex-col">

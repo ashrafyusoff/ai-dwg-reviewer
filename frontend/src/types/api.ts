@@ -72,6 +72,9 @@ export interface AgentInfo {
   provider: 'gemini' | 'deepseek' | 'azure'
   display_name: string
   vendor: string
+  tier_badge: string
+  free_tier_status: string
+  usage_remark: string
   description: string
   key_url: string
   suggested_models: string[]

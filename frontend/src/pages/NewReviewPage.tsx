@@ -599,6 +599,9 @@ export function NewReviewPage() {
                           {ready ? 'Ready' : ag.has_api_key ? 'Disabled' : 'Not Configured'}
                         </Badge>
                       </div>
+                      {ag.tier_badge && (
+                        <div className="text-[11px] font-medium text-primary">{ag.tier_badge}</div>
+                      )}
                       <div className="text-xs text-muted-foreground font-mono truncate">
                         Model: {ag.model || '(not set)'}
                       </div>
